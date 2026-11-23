@@ -62,13 +62,14 @@ Claude picks up where it left off: the integration tests pass, the repo goes pub
   - while it works, it waits, so Claude isn't interrupted, and goes when Claude finishes its turn. If a task is still open then, your answers wait for that one too and arrive together (or with your next prompt). **Send now** sends right away.
 - **Long answers** (a log, a stack trace): in the terminal the answer field holds four lines, and a backslash then Enter starts a new one. For more, or in the desktop app, **Long answer…** starts your own prompt box with `↳ Answer to #3:`, and you paste and press Enter.
 - **Claude keeps working.** Unlike a question dialog, a task doesn't stop Claude: it carries on with everything else while the task waits for you, and takes the task back if it finds another way.
-- **Nothing is lost** across a compaction or a new session: open tasks stay with the project and Claude is told about them again. With several sessions open in one project, each keeps its own tasks, so your answer always reaches the Claude that asked.
+- **Open tasks aren't lost** across a compaction or a new session: they stay with the project. When the engine builds the context for the first message, or rebuilds it after compaction or `/clear`, Claude sees the open tasks the session holds by then. With several sessions open in one project, each keeps its own tasks while it stays live.
 
 It never draws in the band above the prompt, so it works beside band mods such as [What's Agent Doing](https://github.com/tzafrir/whats-agent-doing).
 
 ## Guardrails
 
 - At most 5 open tasks at a time.
+- A session the engine starts as not interactive (a `-p` run or the SDK) takes tasks from no slot but its own and its process's.
 - The same ask twice is one task.
 - Only the main agent assigns tasks; a subagent reports what it needs in its result.
 - An answer that looks like a secret (an API key, a token, a private key) is held with a warning before it is sent.

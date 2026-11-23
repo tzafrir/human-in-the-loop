@@ -207,6 +207,8 @@ const selectedId = atom({ plugin: 'human-in-the-loop', key: 'selectedId' } as co
 const editing = atom({ plugin: 'human-in-the-loop', key: 'editing' } as const, null as Editing | null)
 const loadedFor = atom({ plugin: 'human-in-the-loop', key: 'loadedFor' } as const, null as string | null)
 const isWorking = atom({ plugin: 'human-in-the-loop', key: 'isWorking' } as const, false)
+/** False in a session started as not interactive (a `-p` run or the SDK, with no surface at start): it takes tasks from no slot but its own and its process's. */
+const isTakingOn = atom({ plugin: 'human-in-the-loop', key: 'isTakingOn' } as const, true)
 /** The remote clients attached, by surface, as the state's contract declares them. */
 type Roster = StateValue<'human-in-the-loop', 'clients'>
 /** The roster, kept where a reload of the code finds it. */
@@ -320,6 +322,9 @@ function working(): boolean {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    // A reload of the code starts the session again, with the same flag.
+    await update($, isTakingOn, () => e.isInteractive !== false)
+
     for (const tool of TOOLS) {
       await $.tool.register(tool)
     }
@@ -1088,6 +1093,7 @@ async function load($: EngineInterface) {
   const nowMs = await $.clock.now()
   const stored = await readProject($)
   const holder = await read($, loadedFor)
+  const isOthersToo = await read($, isTakingOn)
   const notes = await read($, took)
   const count = await read($, nextId)
   let project = stored
@@ -1105,7 +1111,9 @@ async function load($: EngineInterface) {
   await update($, tasks, current => {
     const done = current.filter(task => task.sessionId === live.sessionId && !isShown(task))
     project = withHeld(stored, holder, slotFrom(current, notes, count, nowMs), nowMs)
-    adoption = adopt(project, live.sessionId, nowMs, done.map(task => task.id), live.endedMs !== undefined, holder)
+    // Held for none, the process took nothing on: what it holds, its sessions assigned.
+    const kin = holder === null ? current.filter(isShown).map(task => slotFor(stored, task)) : []
+    adoption = adopt(project, live.sessionId, nowMs, done.map(task => task.id), live.endedMs !== undefined, holder, isOthersToo, kin)
     moves = adoption.renumbered.filter(({ task }) => current.some(one => isSameTask(one, task))).map(({ task, id }) => ({ from: task.id, to: id }))
     arrived = adoption.adopted.filter(task => !current.some(one => isSameTask(one, task)) && !moves.some(move => move.to === task.id))
 
@@ -1191,6 +1199,13 @@ async function isLoaded($: EngineInterface): Promise<boolean> {
   return (await read($, loadedFor)) === live.sessionId
 }
 
+/** The slot `withHeld` puts a task in that the process holds for none: its session's, unless the store shows that one not ended. */
+function slotFor(project: Project, task: Task): string {
+  const stored = project.all[task.sessionId]
+
+  return stored === undefined || stored.endedMs !== undefined ? task.sessionId : live.sessionId
+}
+
 /**
  * The project as read, with what this process holds (`slot`) that the store
  * may not have. Held for another session (`holder`, the one it left at
@@ -1218,8 +1233,7 @@ function withHeld(project: Project, holder: string | null, slot: Slot, nowMs: nu
   const slots: Record<string, Slot> = {}
 
   for (const task of slot.tasks) {
-    const stored = project.all[task.sessionId]
-    const id = stored === undefined || stored.endedMs !== undefined ? task.sessionId : own
+    const id = slotFor(project, task)
     const into = (slots[id] ??= { seenMs: 0, ...project.all[id], tasks: [], ...(id === own ? {} : { endedMs: nowMs }) })
 
     into.tasks.push(task)

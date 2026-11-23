@@ -378,7 +378,7 @@ export type Adoption = {
 
 /**
  * Takes on, for `sessionId`, its own slot (a resumed session) and every slot
- * of a session that is gone. Live sessions keep theirs, and so does a quiet
+ * of a session that is gone (but see `isOthersToo` below). Live sessions keep theirs, and so does a quiet
  * one with tasks: if it comes back, it reads the note and lets them go. An
  * ended session's slot is removed once the taker's is written, its notes
  * carried over; so is an empty slot, its count carried in the taker's. Each
@@ -394,9 +394,12 @@ export type Adoption = {
  * of that note a 0.1.4 session's write puts back would take it again.
  *
  * A session taking the project on as it ends (`isEnding`) takes nothing from
- * a quiet one, which may come back: the next session to start takes it on.
+ * a quiet one, which may come back: a later session takes it on.
+ * One started as not interactive (`isOthersToo` false: it starts with no
+ * surface) takes tasks from its own slot, `holder`'s and those of `kin`,
+ * the slots its process's tasks are in when it has read no project, alone.
  */
-export function adopt(project: Project, sessionId: string, nowMs: number, known: readonly number[] = [], isEnding = false, holder: string | null = null): Adoption {
+export function adopt(project: Project, sessionId: string, nowMs: number, known: readonly number[] = [], isEnding = false, holder: string | null = null, isOthersToo = true, kin: readonly string[] = []): Adoption {
   const all = project.all
   const rank = (id: string) => (id === sessionId ? 0 : id === holder ? 1 : 2)
   const ids = Object.keys(all).sort((a, b) => rank(a) - rank(b))
@@ -411,6 +414,11 @@ export function adopt(project: Project, sessionId: string, nowMs: number, known:
 
   for (const id of ids) {
     const slot = all[id]!
+
+    // An empty slot it still clears away, as any session would.
+    if (id !== sessionId && id !== holder && !kin.includes(id) && !isOthersToo && heldIn(project, id, slot).length > 0) {
+      continue
+    }
 
     if (id !== sessionId && (!isGone(slot, nowMs) || (isEnding && slot.endedMs === undefined))) {
       continue

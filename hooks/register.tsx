@@ -76,17 +76,24 @@ const LIST = 'mcp__human-in-the-loop__list_tasks'
 const WITHDRAW = 'mcp__human-in-the-loop__withdraw_task'
 
 /**
- * Three lines at the end of the system prompt: where an ask for the user goes
+ * Four lines at the end of the system prompt: where an ask for the user goes
  * so it stays in front of them, that a review is one even when the reply asks
  * for it too (the user is often busy and lets the reply's question go by),
- * and where they see it. Said as what to do,
+ * where they see it, and, where withdraw_task and list_tasks can be reached,
+ * that a task the user says in the chat they did is found with list_tasks,
+ * checked against its done-when (or, without one, what the task asks) and
+ * withdrawn in that turn, while one asking for their review, decision or
+ * words stays until they give them. Said as what to do,
  * never what not to: nothing here stops Claude reminding the user of a task.
  */
 const STEERING = [
   "When you need something only the user can do (a secret put in place, an action on their machine or an account you can't reach, a decision that's theirs), assign it with mcp__human-in-the-loop__assign_task so it stays in front of them until they act on it.",
   'That includes asking the user to review or approve your work: assign it as a task even when you also ask in your reply, since they may be busy with other things when you ask, and the task keeps it in front of them.',
   'The user sees open tasks in their My tasks pane, or opens it with /my-tasks, and their response reaches you as a message.',
-].join('\n')
+]
+
+const STEERING_WITHDRAW =
+  'When the user tells you in the chat that they did an open task, find it with mcp__human-in-the-loop__list_tasks (still open, the one they mean, by its title), check for yourself that what its done-when asks (or, without one, what the task asks) is in place, then withdraw it with mcp__human-in-the-loop__withdraw_task in that turn; a task that asks for their review, decision or words stays until they give them.'
 
 /** Resolutions pressed this close together go to Claude as one message. */
 const BATCH_MS = 800
@@ -188,7 +195,7 @@ const TOOLS: readonly ToolSpec[] = [
   },
   {
     name: 'withdraw_task',
-    description: 'Take back a task you gave the user when you no longer need it: you found another way, or the plan changed. The user sees the reason.',
+    description: 'Take back a task you gave the user when you no longer need it: you found another way, the plan changed, or the user told you they did it outside the pane and you checked, against its done-when (or, without one, what the task asks), that it is done (one asking for their review, decision or words waits for them). The user sees the reason.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -647,7 +654,10 @@ export const register: Register = on => {
       return composed
     }
 
-    return { sections: [...composed.sections, { id: 'human-in-the-loop:tasks', text: STEERING, scope: 'session' }] }
+    const canWithdraw = e.tools.includes('ToolSearch') || (e.tools.includes(WITHDRAW) && e.tools.includes(LIST))
+    const text = [...STEERING, ...(canWithdraw ? [STEERING_WITHDRAW] : [])].join('\n')
+
+    return { sections: [...composed.sections, { id: 'human-in-the-loop:tasks', text, scope: 'session' }] }
   })
 
   on('prompt.context', async ($, e, next) => {

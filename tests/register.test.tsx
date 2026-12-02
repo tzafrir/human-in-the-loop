@@ -84,6 +84,8 @@ const ROTATE = {
 function seat(on: On, store: Record<string, unknown> = {}) {
   const world = {
     submitted: [] as string[],
+    /** Values the session's state reads as, until the mod writes them: what an older version left. */
+    left: {} as Record<string, unknown>,
     appended: [] as { type: string; text: string }[],
     toasts: [] as string[],
     opens: [] as PaneOpenArgs[],
@@ -207,7 +209,7 @@ function seat(on: On, store: Record<string, unknown> = {}) {
       await clock.sleep(world.readMs)
     }
 
-    return read
+    return e.key in world.left && read.value !== undefined ? ({ ...read, value: { ...read.value, value: world.left[e.key] } } as typeof read) : read
   })
 
   on('session.id', () => ({ value: world.sessionId }))
@@ -2626,6 +2628,87 @@ describe('across sessions', () => {
     expect(slotsIn(world.store)['session-1']?.seenMs).toBe(NOW + 60_000)
   })
 
+  test("a session started as not interactive takes on no other session's tasks: they wait in the store", async ($, on) => {
+    const quiet = { ...ROTATE, id: 8, title: 'Approve the staging migration', sessionId: 'session-x' }
+    const { world } = seat(on, {
+      [KEYS.session('session-0')]: { tasks: [ROTATE], seenMs: NOW - 60_000, endedMs: NOW - 60_000, nextId: 8 },
+      [KEYS.session('session-x')]: { tasks: [quiet], seenMs: NOW - 10 * 60_000, nextId: 9 },
+    })
+    const before = structuredClone(world.store)
+
+    await $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+
+    expect(world.store).toEqual(before)
+    expect((await $.prompt.context({ blocks: [] })).blocks).toEqual([])
+  })
+
+  test('a session started as not interactive clears away an ended session\'s empty slot, as any session would', async ($, on) => {
+    const { world } = seat(on, { [KEYS.session('session-0')]: { tasks: [], seenMs: NOW - 60_000, endedMs: NOW - 60_000, nextId: 8 } })
+
+    await $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+
+    expect(slotsIn(world.store)['session-0']).toBeUndefined()
+  })
+
+  test('a session started as not interactive that 0.1.10 joined, started again by a reload of the code, keeps working with what it holds', async ($, on) => {
+    const mine = { ...ROTATE, id: 8, title: 'Approve the staging migration', sessionId: 'session-1' }
+    // One 0.1.10 took on from session 9, which ended.
+    const taken = { ...ROTATE, id: 9, title: 'Rotate the deploy key', sessionId: 'session-9', createdMs: 5 }
+    const took = { 'session-9': { tasks: [refOf(taken)], atMs: NOW - 30_000, isEnded: true } }
+    const { world, clock } = seat(on, {
+      [KEYS.session('session-0')]: { tasks: [ROTATE], seenMs: NOW - 60_000, endedMs: NOW - 60_000, nextId: 8 },
+      [KEYS.session('session-1')]: { tasks: [mine, taken], seenMs: NOW - 30_000, nextId: 10, took },
+    })
+    // The state 0.1.10 leaves in a session it joined, which holds #8 and #9.
+    world.left = { loadedFor: 'session-1', tasks: [mine, taken], took }
+    on('state.set', { plugin: 'human-in-the-loop' }, ($, e, next) => {
+      delete world.left[e.key]
+      return next(e)
+    })
+
+    await $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+
+    const block = (await $.prompt.context({ blocks: [] })).blocks.at(-1)?.text
+    expect(block).toContain('#8 open')
+    expect(block).toContain('#9 open')
+    expect(slotsIn(world.store)['session-1']?.tasks).toEqual([mine, taken])
+    expect(slotsIn(world.store)['session-0']?.tasks).toEqual([ROTATE])
+
+    // The flag holds after /clear too: the session it becomes takes what the process held, not session 0's.
+    world.sessionId = 'session-2'
+    await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
+    await clock.advance(1)
+    await clock.settle()
+
+    expect(slotsIn(world.store)['session-2']?.tasks.map(task => task.id).sort()).toEqual([8, 9])
+    expect(slotsIn(world.store)['session-0']?.tasks).toEqual([ROTATE])
+  })
+
+  test('a session started as not interactive, resumed, takes its own slot back', async ($, on) => {
+    const mine = { ...ROTATE, sessionId: 'session-1' }
+    const { world } = seat(on, { [KEYS.session('session-1')]: { tasks: [mine], seenMs: NOW - 60_000, endedMs: NOW - 60_000, nextId: 8 } })
+
+    await $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+
+    expect(slotsIn(world.store)['session-1']).toEqual({ tasks: [mine], seenMs: NOW, nextId: 8 })
+  })
+
+  test("after /clear, a session started as not interactive takes on what its process held, and still no other session's tasks", async ($, on) => {
+    const { world, clock } = seat(on, {
+      [KEYS.session('session-0')]: { tasks: [ROTATE], seenMs: NOW - 60_000, endedMs: NOW - 60_000, nextId: 8 },
+    })
+    await $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+    await $.tool.call(KEY_TASK)
+
+    world.sessionId = 'session-2'
+    await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
+    await clock.advance(1)
+    await clock.settle()
+
+    expect(slotsIn(world.store)['session-2']?.tasks.map(task => task.title)).toEqual([KEY_TASK.title])
+    expect(slotsIn(world.store)['session-0']?.tasks).toEqual([ROTATE])
+  })
+
   test("an ended 0.1.4 session's tasks, and a quiet one's, are taken on by the next session", async ($, on) => {
     const { world } = seat(on, {
       'tasks:/repo': {
@@ -2844,6 +2927,23 @@ describe('across sessions', () => {
     expect(world.toasts).toEqual([])
     expect(world.status).toBe('☐ 1 task for you · /my-tasks')
     expect(slotsIn(world.store)['session-1']?.tasks.map(task => task.id)).toEqual([7])
+  })
+
+  test('a session resumed as not interactive leaves its own task with the quiet session that took it on', async ($, on) => {
+    const mine = { ...ROTATE, sessionId: 'session-1' }
+    const { world } = seat(on, {
+      [KEYS.session('session-t')]: {
+        tasks: [mine],
+        seenMs: NOW - 10 * 60_000,
+        nextId: 8,
+        took: { 'session-1': { tasks: [refOf(mine)], atMs: NOW - 50 * 60_000, isEnded: true } },
+      },
+    })
+
+    await $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+
+    expect(slotsIn(world.store)['session-1']?.tasks ?? []).toEqual([])
+    expect(slotsIn(world.store)['session-t']?.tasks).toEqual([mine])
   })
 
   test('a session that takes its task back keeps it, though the write that notes it fails', async ($, on) => {
@@ -3962,6 +4062,83 @@ describe('across sessions', () => {
     expect(world.status).toBe('☐ 1 task for you · /my-tasks')
     expect(Object.keys(slotsIn(world.store))).toEqual(['session-2'])
     expect(slotsIn(world.store)['session-2']?.took?.['session-1']?.isEnded).toBe(true)
+  })
+
+  test('after /clear in a session started as not interactive that never read the project, the session it becomes takes on what it assigned', async ($, on) => {
+    const { world, clock } = seat(on, {
+      [KEYS.session('session-0')]: { tasks: [ROTATE], seenMs: NOW - 60_000, endedMs: NOW - 60_000, nextId: 8 },
+    })
+    world.isStoreFailing = true
+    await $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+
+    await $.tool.call(KEY_TASK)
+    world.sessionId = 'session-2'
+    await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
+    world.isStoreFailing = false
+    await clock.advance(1)
+    await clock.settle()
+
+    expect(slotsIn(world.store)['session-2']?.tasks.map(task => task.title)).toEqual([KEY_TASK.title])
+    expect(slotsIn(world.store)['session-0']?.tasks).toEqual([ROTATE])
+  })
+
+  test('after /clear in a session started as not interactive that never read the project, a task it withdrew opens no slot to it', async ($, on) => {
+    const { world, clock } = seat(on)
+    world.isStoreFailing = true
+    await $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+    await $.tool.call(KEY_TASK)
+    await $.tool.call({ tool: WITHDRAW, id: 1 })
+
+    // Meanwhile session 1 was resumed in another process, which took #7 on there and ended.
+    const foreign = { ...ROTATE, sessionId: 'session-0' }
+    world.store[KEYS.session('session-1')] = { tasks: [foreign], seenMs: NOW - 60_000, endedMs: NOW - 60_000, nextId: 8 }
+    world.sessionId = 'session-2'
+    await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
+    world.isStoreFailing = false
+    await clock.advance(1)
+    await clock.settle()
+
+    expect(slotsIn(world.store)['session-1']?.tasks).toEqual([foreign])
+    expect(slotsIn(world.store)['session-2']?.tasks ?? []).toEqual([])
+  })
+
+  test('after /clear in a session started as not interactive that never read the project, a slot resumed elsewhere that went quiet keeps its task', async ($, on) => {
+    const { world, clock } = seat(on)
+    world.isStoreFailing = true
+    await $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+    await $.tool.call(KEY_TASK)
+
+    // Meanwhile session 1 was resumed in another process, which took #7 on there and went quiet.
+    const foreign = { ...ROTATE, sessionId: 'session-0' }
+    world.store[KEYS.session('session-1')] = { tasks: [foreign], seenMs: NOW - 10 * 60_000, nextId: 8 }
+    world.sessionId = 'session-2'
+    await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
+    world.isStoreFailing = false
+    await clock.advance(1)
+    await clock.settle()
+
+    expect(slotsIn(world.store)['session-2']?.tasks.map(task => task.title)).toEqual([KEY_TASK.title])
+    expect(slotsIn(world.store)['session-1']?.tasks).toEqual([foreign])
+  })
+
+  test('after /clear in a session started as not interactive that never read the project, a slot it takes whole keeps both tasks past the next heartbeat', async ($, on) => {
+    const { world, clock } = seat(on)
+    world.isStoreFailing = true
+    await $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+    await $.tool.call(KEY_TASK)
+
+    // Meanwhile session 1 was resumed in another process, which took #7 on there and ended.
+    const foreign = { ...ROTATE, sessionId: 'session-0' }
+    world.store[KEYS.session('session-1')] = { tasks: [foreign], seenMs: NOW - 60_000, endedMs: NOW - 60_000, nextId: 8 }
+    world.sessionId = 'session-2'
+    await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
+    world.isStoreFailing = false
+    await clock.advance(1)
+    await clock.settle()
+    await clock.advance(60_000)
+    await clock.settle()
+
+    expect(slotsIn(world.store)['session-2']?.tasks.map(task => task.title).sort()).toEqual([KEY_TASK.title, foreign.title].sort())
   })
 
   test('after /clear in a session that never read the project, one resumed elsewhere meanwhile keeps its slot', async ($, on) => {

@@ -2533,6 +2533,29 @@ describe('the system prompt', () => {
     expect(headless.sections).toHaveLength(1)
     expect(without.sections).toHaveLength(1)
   })
+
+  test('tells Claude to withdraw a task the user says in the chat they did, after checking it with list_tasks', async ($, on) => {
+    seat(on)
+    on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'You are Claude Code.', scope: 'shared' }] }))
+    await start($)
+
+    const offered = await $.prompt.compose({ ...COMPOSE, tools: ['Bash', ASSIGN, LIST, WITHDRAW], traits: [] })
+    const lines = offered.sections.at(-1)?.text.split('\n') ?? []
+    const assignOnly = await $.prompt.compose({ ...COMPOSE, tools: ['Bash', ASSIGN], traits: [] })
+
+    expect(assignOnly.sections.at(-1)?.text.split('\n')).toHaveLength(3)
+    const noList = await $.prompt.compose({ ...COMPOSE, tools: ['Bash', ASSIGN, WITHDRAW], traits: [] })
+    expect(noList.sections.at(-1)?.text.split('\n')).toHaveLength(3)
+    const noWithdraw = await $.prompt.compose({ ...COMPOSE, tools: ['Bash', ASSIGN, LIST], traits: [] })
+    expect(noWithdraw.sections.at(-1)?.text.split('\n')).toHaveLength(3)
+    const deferred = await $.prompt.compose({ ...COMPOSE, tools: ['Bash', 'ToolSearch'], traits: [] })
+    expect(deferred.sections.at(-1)?.text.split('\n')).toHaveLength(4)
+    expect(deferred.sections.at(-1)?.text.split('\n').at(-1)).toBe(lines.at(-1))
+    expect(lines).toHaveLength(4)
+    expect(lines.at(-1)).toBe(
+      'When the user tells you in the chat that they did an open task, find it with mcp__human-in-the-loop__list_tasks (still open, the one they mean, by its title), check for yourself that what its done-when asks (or, without one, what the task asks) is in place, then withdraw it with mcp__human-in-the-loop__withdraw_task in that turn; a task that asks for their review, decision or words stays until they give them.',
+    )
+  })
 })
 
 describe('across sessions', () => {

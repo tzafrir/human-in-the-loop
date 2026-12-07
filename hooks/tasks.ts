@@ -117,9 +117,13 @@ export function newsOf(task: Task, isFull: boolean): string {
   return `${newsHeadOf(task)}${body === '' ? '' : ` ${body}`}`
 }
 
-/** How what the user did with a task opens, in their own words: `#5 <title>:` */
+/**
+ * How what the user did with a task opens, in their own words: `↳ Answer to #5:`.
+ * The head names the task by id only: the model-written title is not put into
+ * text submitted as a user message.
+ */
 export function ownHeadOf(task: Task): string {
-  return `#${task.id} ${task.title}:`
+  return `↳ Answer to #${task.id}:`
 }
 
 /** What the user did with a task, in their own words. */

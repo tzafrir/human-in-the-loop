@@ -41,11 +41,11 @@ Answer whenever it suits you. Answers you give while Claude works wait for it, a
 ```
 My responses to tasks you gave me (Human in the loop):
 
-#1 Add STRIPE_SECRET_KEY to .env: Done.
+↳ Answer to #1: Done.
 
-#2 Decide whether to make the repo public: I chose "Make it public".
+↳ Answer to #2: I chose "Make it public".
 
-#3 Choose the package's name on npm:
+↳ Answer to #3:
 @acme/stripe-hooks
 ```
 
@@ -103,7 +103,7 @@ Then start a new session (or run `/reload-plugins`).
 
 The mod submits a prompt in two cases, and these are all it puts in one:
 
-- **Your responses to tasks.** When you respond to a task while Claude is idle, when Claude finishes a turn with your saved responses waiting and no task left open, or when you press **Send now**, the mod submits your responses as a prompt in your own words. It opens with "My response to a task you gave me (Human in the loop):" ("My responses to tasks…" for several). Then, for each task, it gives the task's number and the title Claude gave it, and what you did: "Done.", the option you chose, your answer, or "I won't do this." with your reason.
+- **Your responses to tasks.** When you respond to a task while Claude is idle, when Claude finishes a turn with your saved responses waiting and no task left open, or when you press **Send now**, the mod submits your responses as a prompt in your own words. It opens with "My response to a task you gave me (Human in the loop):" ("My responses to tasks…" for several). Then, for each task, it gives the task's number (not its title), and what you did: "Done.", the option you chose, your answer, or "I won't do this." with your reason.
 - **One fixed line:** "I answered a task while you were finishing your reply; my answer is above." It goes when your answer arrived during Claude's final reply.
 
 Nothing else goes into a prompt it submits. The mod reads two facts about the session, the session's id and its project folder, and puts neither in a prompt. It uses them to keep each session's tasks apart from those of other sessions in the same folder, in the plugin's own store on your machine, and to mark a task an earlier session assigned as "from an earlier session". Nothing else from the conversation, your files or your machine goes in either.
